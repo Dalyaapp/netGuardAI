@@ -26,7 +26,7 @@ MODEL_PATH = os.path.join(BASE_DIR, "models", "network_intrusion_models.pkl")
 DEMO_PATH = os.path.join(BASE_DIR, "sample_data", "demo_traffic.csv")
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024  # 1 GB uploads
+app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
 
 # --------------------------------------------------------------------------
 # Model loading
@@ -51,7 +51,7 @@ BENCHMARKS = {
 }
 
 SAMPLE_CAP_OPTIONS = [10_000, 50_000, 100_000, 250_000]
-DEFAULT_CAP = 100_000
+DEFAULT_CAP = 50_000
 
 DETAIL_COLUMNS = [
     "Destination Port", "Flow Duration", "Total Fwd Packets",
@@ -72,7 +72,7 @@ SERVICES = {
 }
 
 # In-memory store of recent analyses (oldest are evicted)
-MAX_STORED = 6
+MAX_STORED = 1
 analysis_store = OrderedDict()
 
 
@@ -114,7 +114,7 @@ def load_dataset(path, cap):
 
     try:
         reader = pd.read_csv(
-            path, chunksize=200_000, low_memory=False, encoding_errors="replace"
+           path, chunksize=25_000, low_memory=False, encoding_errors="replace"
         )
         for chunk in reader:
             chunk.columns = chunk.columns.astype(str).str.strip()
