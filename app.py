@@ -638,7 +638,39 @@ def predict():
         url_for("results", analysis_id=analysis_id),
         code=303
     )
+@app.route("/demo", methods=["POST"])
+def demo():
+    if not os.path.exists(DEMO_PATH):
+        return render_home("Demo dataset is not available.", 404)
 
+    choice = request.form.get("model", "Random Forest")
+    cap = parse_cap(request.form.get("cap"))
+
+    if not valid_model_choice(choice):
+        return render_home("Please choose a valid classification model.", 400)
+
+    try:
+        analysis_id = run_analysis(
+            DEMO_PATH,
+            choice,
+            cap,
+            "Demo Traffic Dataset"
+        )
+
+    except AnalysisError as error:
+        return render_home(str(error), 400)
+
+    except Exception as error:
+        app.logger.exception("Demo analysis failed")
+        return render_home(
+            f"Something went wrong while analyzing demo data: {error}",
+            500
+        )
+
+    return redirect(
+        url_for("results", analysis_id=analysis_id),
+        code=303
+    )
 
 @app.route("/results/<analysis_id>")
 def results(analysis_id):
