@@ -101,57 +101,118 @@ def count_data_rows(path):
     return max(0, lines - 1)
 
 
-def load_dataset(path, cap):
-    """Read a (possibly huge) CSV in chunks, sampling down to ~cap rows."""
-    total_rows = count_data_rows(path)
-    if total_rows == 0:
-        raise AnalysisError("The uploaded CSV file is empty.")
 
-    fraction = min(1.0, cap / total_rows)
-    pieces = []
+def load_dataset(path, cap):
+    """
+    Read a CSV only once, using chunks and reservoir sampling.
+    Keeps a representative random sample without loading the
+    entire dataset into memory.
+    """
+    if cap <= 0:
+        raise AnalysisError("The sample limit must be greater than zero.")
+
+    reservoir = pd.DataFrame()
     label_column = None
     checked = False
+    total_rows = 0
+    rng = np.random.default_rng(42)
 
     try:
         reader = pd.read_csv(
-           path, chunksize=25_000, low_memory=False, encoding_errors="replace"
+            path,
+            chunksize=25_000,
+            low_memory=False,
+            encoding_errors="replace"
         )
+
         for chunk in reader:
             chunk.columns = chunk.columns.astype(str).str.strip()
 
             if not checked:
-                missing = [c for c in feature_names if c not in chunk.columns]
+                missing = [
+                    c for c in feature_names
+                    if c not in chunk.columns
+                ]
+
                 if missing:
                     preview = ", ".join(missing[:4])
-                    more = f" and {len(missing) - 4} more" if len(missing) > 4 else ""
+                    more = (
+                        f" and {len(missing) - 4} more"
+                        if len(missing) > 4 else ""
+                    )
+
                     raise AnalysisError(
-                        f"This CSV is missing {len(missing)} of the {len(feature_names)} "
-                        f"required CICIDS2017 features ({preview}{more}). "
+                        f"This CSV is missing {len(missing)} of "
+                        f"the {len(feature_names)} required "
+                        f"CICIDS2017 features ({preview}{more}). "
                         "Please upload a compatible dataset."
                     )
+
                 for column in chunk.columns:
                     if column.lower() == "label":
                         label_column = column
+
                 checked = True
 
-            chunk = chunk.copy()
-            chunk["__row"] = chunk.index.to_numpy() + 1
-            if fraction < 1.0:
-                chunk = chunk.sample(frac=fraction, random_state=42).sort_index()
+            if chunk.empty:
+                continue
 
-            keep = feature_names + ["__row"] + ([label_column] if label_column else [])
-            pieces.append(chunk[keep])
+            row_count = len(chunk)
+
+            chunk = chunk.copy()
+            chunk["__row"] = np.arange(
+                total_rows + 1,
+                total_rows + row_count + 1
+            )
+
+            total_rows += row_count
+
+            keep = feature_names + ["__row"]
+
+            if label_column:
+                keep.append(label_column)
+
+            chunk["__sample_key"] = rng.random(row_count)
+
+            candidate = pd.concat(
+                [
+                    reservoir,
+                    chunk[keep + ["__sample_key"]]
+                ],
+                ignore_index=True
+            )
+
+            if len(candidate) > cap:
+                reservoir = candidate.nsmallest(
+                    cap, "__sample_key"
+                ).reset_index(drop=True)
+            else:
+                reservoir = candidate
+
     except AnalysisError:
         raise
     except pd.errors.EmptyDataError:
         raise AnalysisError("The uploaded CSV file is empty.")
     except pd.errors.ParserError as error:
-        raise AnalysisError(f"The CSV file could not be parsed: {error}")
+        raise AnalysisError(
+            f"The CSV file could not be parsed: {error}"
+        )
 
-    if not pieces:
-        raise AnalysisError("No rows could be read from the uploaded CSV file.")
+    if total_rows == 0:
+        raise AnalysisError("The uploaded CSV file is empty.")
 
-    data = pd.concat(pieces, ignore_index=True)
+    if reservoir.empty:
+        raise AnalysisError(
+            "No rows could be read from the uploaded CSV file."
+        )
+
+    data = (
+        reservoir
+        .drop(columns=["__sample_key"])
+        .sort_values("__row")
+        .reset_index(drop=True)
+    )
+
     return data, label_column, total_rows
 
 
