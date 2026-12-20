@@ -556,50 +556,88 @@ def home():
     return render_home(error=request.args.get("error"))
 
 
+
 @app.route("/predict", methods=["POST"])
 def predict():
+    request_started = time.perf_counter()
+
+    app.logger.info(
+        "[TIMING] Upload request received. Content length: %s bytes",
+        request.content_length
+    )
+
+    # Step 1: Receive and parse uploaded file
     file = request.files.get("file")
+
+    multipart_done = time.perf_counter()
+    app.logger.info(
+        "[TIMING] File received and parsed: %.2f seconds",
+        multipart_done - request_started
+    )
+
     choice = request.form.get("model", "")
     cap = parse_cap(request.form.get("cap"))
 
     if file is None or file.filename == "":
         return render_home("Please select a CSV file to analyze.", 400)
+
     if not file.filename.lower().endswith(".csv"):
         return render_home("Only .csv files are supported.", 400)
+
     if not valid_model_choice(choice):
         return render_home("Please choose a classification model.", 400)
 
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".csv")
+
     try:
+        # Step 2: Save uploaded file
+        save_started = time.perf_counter()
+
         file.save(tmp)
         tmp.close()
-        analysis_id = run_analysis(tmp.name, choice, cap, file.filename)
+
+        app.logger.info(
+            "[TIMING] File saved: %.2f seconds",
+            time.perf_counter() - save_started
+        )
+
+        # Step 3: Analyze dataset
+        analysis_started = time.perf_counter()
+
+        analysis_id = run_analysis(
+            tmp.name, choice, cap, file.filename
+        )
+
+        app.logger.info(
+            "[TIMING] Dataset analysis completed: %.2f seconds",
+            time.perf_counter() - analysis_started
+        )
+
+        app.logger.info(
+            "[TIMING] TOTAL request time: %.2f seconds",
+            time.perf_counter() - request_started
+        )
+
     except AnalysisError as error:
         return render_home(str(error), 400)
-    except Exception as error:  # pragma: no cover - unexpected failures
+
+    except Exception as error:
         app.logger.exception("Analysis failed")
-        return render_home(f"Something went wrong while analyzing the file: {error}", 500)
+        return render_home(
+            f"Something went wrong while analyzing the file: {error}",
+            500
+        )
+
     finally:
         try:
             os.unlink(tmp.name)
         except OSError:
             pass
 
-    return redirect(url_for("results", analysis_id=analysis_id), code=303)
-
-
-@app.route("/demo", methods=["POST"])
-def demo():
-    choice = request.form.get("model") or ENSEMBLE
-    if not valid_model_choice(choice):
-        choice = ENSEMBLE
-    if not os.path.exists(DEMO_PATH):
-        return render_home("The demo dataset is not available.", 404)
-    try:
-        analysis_id = run_analysis(DEMO_PATH, choice, DEFAULT_CAP, "demo_traffic.csv (CICIDS2017 sample)")
-    except AnalysisError as error:
-        return render_home(str(error), 400)
-    return redirect(url_for("results", analysis_id=analysis_id), code=303)
+    return redirect(
+        url_for("results", analysis_id=analysis_id),
+        code=303
+    )
 
 
 @app.route("/results/<analysis_id>")
