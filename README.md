@@ -18,3 +18,5 @@ CICIDS2017 CSV (for example from dataset/MachineLearningCVE).
     static/js/              network.js (hero), main.js, results.js, vendor/chart.umd.js
     notebooks/              Training notebook
     dataset/                (not needed at runtime; keep your copy here)
+
+gunicorn
