@@ -51,7 +51,7 @@ BENCHMARKS = {
 }
 
 SAMPLE_CAP_OPTIONS = [10_000, 50_000, 100_000, 250_000]
-DEFAULT_CAP = 50_000
+DEFAULT_CAP = 10_000
 
 DETAIL_COLUMNS = [
     "Destination Port", "Flow Duration", "Total Fwd Packets",
@@ -155,17 +155,76 @@ def load_dataset(path, cap):
     return data, label_column, total_rows
 
 
+
 def p_attack_for(name, model, X_input):
-    """Return (predicted class array, probability-of-attack array)."""
-    predictions = model.predict(X_input).astype(int)
-    if hasattr(model, "predict_proba"):
-        classes = list(model.classes_)
-        index = classes.index(1) if 1 in classes else -1
-        p_attack = model.predict_proba(X_input)[:, index]
-    else:
-        scores = model.decision_function(X_input)
-        p_attack = 1.0 / (1.0 + np.exp(-np.clip(scores, -30, 30)))
-    return predictions, p_attack.astype(float)
+    """
+    Predict in batches to reduce memory usage
+    and avoid repeated model calculations.
+    """
+    classes = np.asarray(model.classes_)
+
+    batch_size = 128 if name == "KNN" else 4096
+
+    prediction_parts = []
+    probability_parts = []
+
+    attack_indices = np.where(classes == 1)[0]
+
+    for start in range(0, len(X_input), batch_size):
+        end = min(start + batch_size, len(X_input))
+
+        if isinstance(X_input, pd.DataFrame):
+            batch = X_input.iloc[start:end]
+        else:
+            batch = X_input[start:end]
+
+        if hasattr(model, "predict_proba"):
+            probabilities = model.predict_proba(batch)
+
+            predictions = classes[
+                np.argmax(probabilities, axis=1)
+            ].astype(int)
+
+            if len(attack_indices):
+                p_attack = probabilities[:, attack_indices[0]]
+            else:
+                p_attack = np.zeros(len(batch))
+
+        else:
+            scores = model.decision_function(batch)
+
+            if scores.ndim == 1:
+                predictions = np.where(
+                    scores > 0,
+                    classes[1],
+                    classes[0]
+                ).astype(int)
+
+                attack_scores = (
+                    scores if classes[1] == 1 else -scores
+                )
+
+                p_attack = 1.0 / (
+                    1.0 + np.exp(
+                        -np.clip(attack_scores, -30, 30)
+                    )
+                )
+            else:
+                predictions = classes[
+                    np.argmax(scores, axis=1)
+                ].astype(int)
+
+                p_attack = np.zeros(len(batch))
+
+        prediction_parts.append(predictions)
+        probability_parts.append(
+            np.asarray(p_attack, dtype=float)
+        )
+
+    return (
+        np.concatenate(prediction_parts),
+        np.concatenate(probability_parts)
+    )
 
 
 def classification_metrics(y_true, y_pred):
